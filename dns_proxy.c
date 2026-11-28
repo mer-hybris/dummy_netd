@@ -9,6 +9,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <limits.h>
 #include <netdb.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,7 +20,11 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include "dns_proxy.h"
+
+#ifndef DNS_PROXY_PATH
 #define DNS_PROXY_PATH "/dev/socket/dnsproxyd"
+#endif
 #define DNS_COMMAND_MAX 1024
 
 /* SocketClient::sendCode is four bytes: three digits and a space. */
@@ -166,13 +171,22 @@ read_command(
 }
 
 static
-int
+gboolean
 hint_field(
-    const char* text)
+    const char* text,
+    int* value)
 {
-    int value = atoi(text);
+    char* end = NULL;
+    gint64 parsed;
 
-    return value == -1 ? 0 : value;
+    errno = 0;
+    parsed = g_ascii_strtoll(text, &end, 10);
+    if (errno || end == text || *end || parsed < INT_MIN || parsed > INT_MAX)
+        return FALSE;
+
+    /* bionic sends -1 for each field when the caller passed no hints */
+    *value = (parsed == -1) ? 0 : (int) parsed;
+    return TRUE;
 }
 
 static
@@ -218,7 +232,7 @@ proxy_getaddrinfo(
 {
     struct addrinfo hints;
     struct addrinfo* res = NULL;
-    struct addrinfo* ai;
+    const struct addrinfo* ai;
     const char* host;
     const char* serv;
     int rc;
@@ -231,10 +245,14 @@ proxy_getaddrinfo(
     host = optional_name(argv[1]);
     serv = optional_name(argv[2]);
     memset(&hints, 0, sizeof(hints));
-    hints.ai_flags = convert_from_bionic_ai_flags(hint_field(argv[3]));
-    hints.ai_family = hint_field(argv[4]);
-    hints.ai_socktype = hint_field(argv[5]);
-    hints.ai_protocol = hint_field(argv[6]);
+    if (!hint_field(argv[3], &hints.ai_flags) ||
+        !hint_field(argv[4], &hints.ai_family) ||
+        !hint_field(argv[5], &hints.ai_socktype) ||
+        !hint_field(argv[6], &hints.ai_protocol)) {
+        send_code(fd, DNS_PROXY_OPERATION_FAILED);
+        return;
+    }
+    hints.ai_flags = convert_from_bionic_ai_flags(hints.ai_flags);
 
     rc = getaddrinfo(host, serv, &hints, &res);
     if (rc != 0) {
@@ -320,11 +338,18 @@ int
 open_listener(void)
 {
     struct sockaddr_un addr;
+    mode_t mask;
     int fd;
+    int err;
+
+    if (strlen(DNS_PROXY_PATH) >= sizeof(addr.sun_path)) {
+        GERR("%s: path too long for a socket", DNS_PROXY_PATH);
+        return -1;
+    }
 
     fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd < 0) {
-        GERR("dns proxy socket: %s", strerror(errno));
+        GERR("dns proxy socket: %s", g_strerror(errno));
         return -1;
     }
 
@@ -332,10 +357,12 @@ open_listener(void)
     addr.sun_family = AF_UNIX;
     strncpy(addr.sun_path, DNS_PROXY_PATH, sizeof(addr.sun_path) - 1);
     unlink(DNS_PROXY_PATH);
-    if (bind(fd, (struct sockaddr*) &addr, sizeof(addr)) != 0 ||
-        chmod(DNS_PROXY_PATH, 0660) != 0 ||
-        listen(fd, 8) != 0) {
-        GERR("%s: %s", DNS_PROXY_PATH, strerror(errno));
+    /* Created 0660 by bind(); a later chmod() could follow a symlink */
+    mask = umask(0117);
+    err = bind(fd, (struct sockaddr*) &addr, sizeof(addr));
+    umask(mask);
+    if (err != 0 || listen(fd, 8) != 0) {
+        GERR("%s: %s", DNS_PROXY_PATH, g_strerror(errno));
         close(fd);
         unlink(DNS_PROXY_PATH);
         return -1;
@@ -370,6 +397,7 @@ dns_proxy_stop(void)
 
     if (dns_listen_source_id) {
         g_source_remove(dns_listen_source_id);
+        dns_listen_source_id = 0;
     }
 
     if (fd >= 0) {

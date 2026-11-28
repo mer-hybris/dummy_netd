@@ -50,8 +50,7 @@
 #define RET_CMDLINE 1
 #define RET_ERR     2
 
-gboolean dns_proxy_start(void);
-void dns_proxy_stop(void);
+#include "dns_proxy.h"
 
 static
 gboolean

@@ -1,4 +1,4 @@
-.PHONY: all debug release clean install
+.PHONY: all debug release clean install test
 
 #
 # These are often defined by the build
@@ -107,6 +107,10 @@ release: $(RELEASE_EXE)
 
 clean:
 	rm -fr *~ */*~ rpm/*~ $(BUILD_DIR)
+
+# Host-side tests under the sanitizers and valgrind, see tests/README.md
+test:
+	tests/harness/run.sh $(BUILD_DIR)/tests
 
 $(DEBUG_BUILD_DIR):
 	mkdir -p $@
