@@ -22,7 +22,9 @@
 
 #include "dns_proxy.h"
 
+#ifndef DNS_PROXY_PATH
 #define DNS_PROXY_PATH "/dev/socket/dnsproxyd"
+#endif
 #define DNS_COMMAND_MAX 1024
 
 /* SocketClient::sendCode is four bytes: three digits and a space. */
@@ -339,6 +341,11 @@ open_listener(void)
     mode_t mask;
     int fd;
     int err;
+
+    if (strlen(DNS_PROXY_PATH) >= sizeof(addr.sun_path)) {
+        GERR("%s: path too long for a socket", DNS_PROXY_PATH);
+        return -1;
+    }
 
     fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd < 0) {

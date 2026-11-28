@@ -1,0 +1,2 @@
+# ThreadSanitizer suppressions for the dummy_netd harness. Empty: add an
+# entry only with the reason it matches nothing of ours.
