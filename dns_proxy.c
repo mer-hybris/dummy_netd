@@ -336,7 +336,9 @@ int
 open_listener(void)
 {
     struct sockaddr_un addr;
+    mode_t mask;
     int fd;
+    int err;
 
     fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd < 0) {
@@ -348,9 +350,11 @@ open_listener(void)
     addr.sun_family = AF_UNIX;
     strncpy(addr.sun_path, DNS_PROXY_PATH, sizeof(addr.sun_path) - 1);
     unlink(DNS_PROXY_PATH);
-    if (bind(fd, (struct sockaddr*) &addr, sizeof(addr)) != 0 ||
-        chmod(DNS_PROXY_PATH, 0660) != 0 ||
-        listen(fd, 8) != 0) {
+    /* Created 0660 by bind(); a later chmod() could follow a symlink */
+    mask = umask(0117);
+    err = bind(fd, (struct sockaddr*) &addr, sizeof(addr));
+    umask(mask);
+    if (err != 0 || listen(fd, 8) != 0) {
         GERR("%s: %s", DNS_PROXY_PATH, g_strerror(errno));
         close(fd);
         unlink(DNS_PROXY_PATH);
